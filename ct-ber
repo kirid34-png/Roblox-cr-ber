@@ -1,0 +1,578 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+
+local player = Players.LocalPlayer
+
+local function getGuiParent()
+	if typeof(gethui) == "function" then
+		local ok, hui = pcall(gethui)
+		if ok and hui then
+			return hui
+		end
+	end
+	local okCore = pcall(function()
+		local _ = CoreGui.Name
+	end)
+	if okCore then
+		return CoreGui
+	end
+	return player:WaitForChild("PlayerGui")
+end
+
+local guiParent = getGuiParent()
+
+-- НАСТРОЙКИ И ЛИМИТЫ
+local SG_TOOL_NAME = "RareEgg2024"
+local RUN_TOOL_NAME = "Bunny2024"
+local ALLOW_ANY_RUN_TOOL = false
+
+local MAX_POWER_LIMIT = 300
+local POWER_STEP = 10
+
+local TURN_DURATION = 0.02
+local AIR_COOLDOWN = 0.35
+local RUN_COOLDOWN = 0.28
+local DECAY_RATE = 2.8
+local FALL_DECAY_RATE = 1.1
+local RUN_DECAY_RATE = 4.5
+
+-- Состояние СГ
+local sgEnabled = true
+local boostPower = 65
+local currentBoost = 0
+local boostDir = Vector3.new(0, 0, 0)
+local sgBusy = false
+local lastSgRun = 0
+
+-- Состояние Бега
+local runEnabled = true
+local runBoostPower = 55
+local currentRunBoost = 0
+local runBoostDir = Vector3.new(0, 0, 0)
+local runBusy = false
+local lastRunTurn = 0
+local runTurnMode = 1
+local runAltSign = -1
+
+for _, parent in ipairs({ guiParent, player:FindFirstChild("PlayerGui") }) do
+	if parent then
+		local old = parent:FindFirstChild("SG_Run_Split_UI")
+		if old then
+			old:Destroy()
+		end
+	end
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "SG_Run_Split_UI"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.DisplayOrder = 999
+screenGui.Parent = guiParent
+
+local bubbleBtn = Instance.new("TextButton")
+bubbleBtn.Name = "FloatingBubble"
+bubbleBtn.Size = UDim2.new(0, 76, 0, 42)
+bubbleBtn.Position = UDim2.new(0.03, 0, 0.22, 0)
+bubbleBtn.BackgroundColor3 = Color3.fromRGB(26, 30, 38)
+bubbleBtn.Text = "SG • БЕГ"
+bubbleBtn.TextColor3 = Color3.fromRGB(235, 242, 255)
+bubbleBtn.TextSize = 12
+bubbleBtn.Font = Enum.Font.GothamBold
+bubbleBtn.AutoButtonColor = false
+bubbleBtn.Active = true
+bubbleBtn.Parent = screenGui
+
+Instance.new("UICorner", bubbleBtn).CornerRadius = UDim.new(1, 0)
+
+local bubbleStroke = Instance.new("UIStroke")
+bubbleStroke.Color = Color3.fromRGB(76, 156, 240)
+bubbleStroke.Thickness = 1.6
+bubbleStroke.Parent = bubbleBtn
+
+local EXPANDED_HEIGHT = 278
+local PANEL_WIDTH = 216
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "MainFrame"
+mainFrame.Size = UDim2.new(0, PANEL_WIDTH, 0, EXPANDED_HEIGHT)
+mainFrame.Position = UDim2.new(0.14, 0, 0.22, 0)
+mainFrame.BackgroundColor3 = Color3.fromRGB(22, 24, 30)
+mainFrame.BorderSizePixel = 0
+mainFrame.Active = true
+mainFrame.Visible = true
+mainFrame.Parent = screenGui
+
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 10)
+
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = Color3.fromRGB(58, 64, 78)
+mainStroke.Thickness = 1.2
+mainStroke.Parent = mainFrame
+
+local topBar = Instance.new("Frame")
+topBar.Size = UDim2.new(1, 0, 0, 28)
+topBar.BackgroundColor3 = Color3.fromRGB(30, 33, 42)
+topBar.BorderSizePixel = 0
+topBar.Parent = mainFrame
+
+Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 10)
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -34, 1, 0)
+titleLabel.Position = UDim2.new(0, 10, 0, 0)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "1. СГ • 2. Бег (300)"
+titleLabel.TextColor3 = Color3.fromRGB(235, 240, 250)
+titleLabel.TextSize = 12
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Parent = topBar
+
+local hideBtn = Instance.new("TextButton")
+hideBtn.Size = UDim2.new(0, 24, 0, 22)
+hideBtn.Position = UDim2.new(1, -28, 0, 3)
+hideBtn.BackgroundColor3 = Color3.fromRGB(45, 50, 62)
+hideBtn.Text = "–"
+hideBtn.TextColor3 = Color3.fromRGB(220, 225, 235)
+hideBtn.TextSize = 15
+hideBtn.Font = Enum.Font.GothamBold
+hideBtn.Parent = topBar
+
+Instance.new("UICorner", hideBtn).CornerRadius = UDim.new(0, 6)
+
+local contentFrame = Instance.new("Frame")
+contentFrame.Size = UDim2.new(1, -16, 1, -34)
+contentFrame.Position = UDim2.new(0, 8, 0, 31)
+contentFrame.BackgroundTransparency = 1
+contentFrame.Parent = mainFrame
+
+local function makeToggle(yPos, textOn, textOff, colorOn, initialState)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 30)
+	btn.Position = UDim2.new(0, 0, 0, yPos)
+	btn.BackgroundColor3 = initialState and colorOn or Color3.fromRGB(175, 58, 58)
+	btn.Text = initialState and textOn or textOff
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.TextSize = 12
+	btn.Font = Enum.Font.GothamBold
+	btn.Parent = contentFrame
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+	return btn
+end
+
+local sgToggleBtn = makeToggle(0, "СГ (RareEgg): ВКЛ", "СГ (RareEgg): ВЫКЛ", Color3.fromRGB(46, 160, 86), sgEnabled)
+local runToggleBtn = makeToggle(34, "Бег (Bunny2024): ВКЛ", "Бег (Bunny2024): ВЫКЛ", Color3.fromRGB(56, 120, 200), runEnabled)
+
+local function createControlRow(yPos, getText, onMinus, onPlus)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, 0, 0, 32)
+	row.Position = UDim2.new(0, 0, 0, yPos)
+	row.BackgroundColor3 = Color3.fromRGB(30, 33, 42)
+	row.BorderSizePixel = 0
+	row.Parent = contentFrame
+
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+
+	local minus = Instance.new("TextButton")
+	minus.Size = UDim2.new(0, 32, 0, 26)
+	minus.Position = UDim2.new(0, 3, 0, 3)
+	minus.BackgroundColor3 = Color3.fromRGB(48, 53, 66)
+	minus.Text = "-"
+	minus.TextColor3 = Color3.fromRGB(255, 255, 255)
+	minus.TextSize = 17
+	minus.Font = Enum.Font.GothamBold
+	minus.Parent = row
+
+	Instance.new("UICorner", minus).CornerRadius = UDim.new(0, 6)
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, -70, 1, 0)
+	label.Position = UDim2.new(0, 35, 0, 0)
+	label.BackgroundTransparency = 1
+	label.Text = getText()
+	label.TextColor3 = Color3.fromRGB(230, 235, 245)
+	label.TextSize = 12
+	label.Font = Enum.Font.GothamSemibold
+	label.Parent = row
+
+	local plus = Instance.new("TextButton")
+	plus.Size = UDim2.new(0, 32, 0, 26)
+	plus.Position = UDim2.new(1, -35, 0, 3)
+	plus.BackgroundColor3 = Color3.fromRGB(48, 53, 66)
+	plus.Text = "+"
+	plus.TextColor3 = Color3.fromRGB(255, 255, 255)
+	plus.TextSize = 17
+	plus.Font = Enum.Font.GothamBold
+	plus.Parent = row
+
+	Instance.new("UICorner", plus).CornerRadius = UDim.new(0, 6)
+
+	minus.MouseButton1Click:Connect(function()
+		onMinus()
+		label.Text = getText()
+	end)
+
+	plus.MouseButton1Click:Connect(function()
+		onPlus()
+		label.Text = getText()
+	end)
+
+	return label
+end
+
+createControlRow(70, function()
+	return "Сила СГ: " .. tostring(boostPower) .. "/" .. tostring(MAX_POWER_LIMIT)
+end, function()
+	boostPower = math.max(10, boostPower - POWER_STEP)
+end, function()
+	boostPower = math.min(MAX_POWER_LIMIT, boostPower + POWER_STEP)
+end)
+
+createControlRow(106, function()
+	return "Сила Бега: " .. tostring(runBoostPower) .. "/" .. tostring(MAX_POWER_LIMIT)
+end, function()
+	runBoostPower = math.max(16, runBoostPower - POWER_STEP)
+end, function()
+	runBoostPower = math.min(MAX_POWER_LIMIT, runBoostPower + POWER_STEP)
+end)
+
+createControlRow(142, function()
+	return string.format("Поворот: %.2f с", TURN_DURATION)
+end, function()
+	TURN_DURATION = math.clamp(math.floor((TURN_DURATION - 0.01) * 100 + 0.5) / 100, 0, 0.50)
+end, function()
+	TURN_DURATION = math.clamp(math.floor((TURN_DURATION + 0.01) * 100 + 0.5) / 100, 0, 0.50)
+end)
+
+createControlRow(178, function()
+	return string.format("Пауза: %.2f с", AIR_COOLDOWN)
+end, function()
+	AIR_COOLDOWN = math.clamp(math.floor((AIR_COOLDOWN - 0.05) * 100 + 0.5) / 100, 0.05, 2.00)
+	RUN_COOLDOWN = math.max(0.10, AIR_COOLDOWN * 0.8)
+end, function()
+	AIR_COOLDOWN = math.clamp(math.floor((AIR_COOLDOWN + 0.05) * 100 + 0.5) / 100, 0.05, 2.00)
+	RUN_COOLDOWN = math.max(0.10, AIR_COOLDOWN * 0.8)
+end)
+
+local runModeNames = {
+	"Поворот бега: 90° Лево/Право",
+	"Поворот бега: 90° Налево",
+	"Поворот бега: 90° Направо",
+	"Поворот бега: 180° (как СГ)"
+}
+
+local runModeBtn = makeToggle(214, runModeNames[runTurnMode], runModeNames[runTurnMode], Color3.fromRGB(45, 50, 64), true)
+runModeBtn.TextSize = 11
+
+runModeBtn.MouseButton1Click:Connect(function()
+	runTurnMode = (runTurnMode % #runModeNames) + 1
+	runModeBtn.Text = runModeNames[runTurnMode]
+end)
+
+sgToggleBtn.MouseButton1Click:Connect(function()
+	sgEnabled = not sgEnabled
+	if sgEnabled then
+		sgToggleBtn.Text = "СГ (RareEgg): ВКЛ"
+		sgToggleBtn.BackgroundColor3 = Color3.fromRGB(46, 160, 86)
+	else
+		sgToggleBtn.Text = "СГ (RareEgg): ВЫКЛ"
+		sgToggleBtn.BackgroundColor3 = Color3.fromRGB(175, 58, 58)
+		currentBoost = 0
+	end
+end)
+
+runToggleBtn.MouseButton1Click:Connect(function()
+	runEnabled = not runEnabled
+	if runEnabled then
+		runToggleBtn.Text = "Бег (Bunny2024): ВКЛ"
+		runToggleBtn.BackgroundColor3 = Color3.fromRGB(56, 120, 200)
+	else
+		runToggleBtn.Text = "Бег (Bunny2024): ВЫКЛ"
+		runToggleBtn.BackgroundColor3 = Color3.fromRGB(175, 58, 58)
+		currentRunBoost = 0
+	end
+end)
+
+local function setMainMenuVisible(state)
+	mainFrame.Visible = state
+	bubbleStroke.Color = state and Color3.fromRGB(76, 156, 240) or Color3.fromRGB(120, 130, 148)
+end
+
+hideBtn.MouseButton1Click:Connect(function()
+	setMainMenuVisible(false)
+end)
+
+do
+	local draggingBubble = false
+	local movedBubble = false
+	local dragStart
+	local startPos
+
+	bubbleBtn.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+			draggingBubble = true
+			movedBubble = false
+			dragStart = input.Position
+			startPos = bubbleBtn.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					draggingBubble = false
+					if not movedBubble then
+						setMainMenuVisible(not mainFrame.Visible)
+					end
+				end
+			end)
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if draggingBubble and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+			local delta = input.Position - dragStart
+			if delta.Magnitude > 6 then
+				movedBubble = true
+			end
+			bubbleBtn.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
+
+do
+	local dragging = false
+	local dragStart
+	local startPos
+
+	topBar.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging = true
+			dragStart = input.Position
+			startPos = mainFrame.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+			local delta = input.Position - dragStart
+			mainFrame.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
+
+local function getEquippedTool(char)
+	if not char then return nil end
+	for _, child in ipairs(char:GetChildren()) do
+		if child:IsA("Tool") then
+			return child
+		end
+	end
+	return nil
+end
+
+local function normalizeName(str)
+	return string.lower(string.gsub(str or "", "%s+", ""))
+end
+
+local function isToolEquipped(char, toolName)
+	local tool = getEquippedTool(char)
+	if not tool then return false end
+	if string.find(string.lower(tool.Name), string.lower(toolName), 1, true) then
+		return true
+	end
+	return string.find(normalizeName(tool.Name), normalizeName(toolName), 1, true) ~= nil
+end
+
+local function isInAir(hum)
+	if not hum then return false end
+	local st = hum:GetState()
+	return hum.FloorMaterial == Enum.Material.Air
+		or st == Enum.HumanoidStateType.Freefall
+		or st == Enum.HumanoidStateType.Jumping
+end
+
+local function getFlatMoveDir(hrp, hum)
+	local moveDir = hum and hum.MoveDirection or Vector3.new(0, 0, 0)
+	local cam = workspace.CurrentCamera
+	local fallbackLook = cam and cam.CFrame.LookVector or hrp.CFrame.LookVector
+	local dir = moveDir.Magnitude > 0.05 and moveDir.Unit or fallbackLook
+	local flatDir = Vector3.new(dir.X, 0, dir.Z)
+	if flatDir.Magnitude < 0.001 then return nil end
+	return flatDir.Unit
+end
+
+local function applyCamYaw(angleRad)
+	local c = workspace.CurrentCamera
+	if c then
+		local pos = c.CFrame.Position
+		local rotOnly = c.CFrame - pos
+		c.CFrame = CFrame.new(pos) * (rotOnly * CFrame.Angles(0, angleRad, 0))
+	end
+end
+
+local function startSharpTurn(angleRad, onDone)
+	if not workspace.CurrentCamera then
+		if onDone then onDone() end
+		return
+	end
+
+	applyCamYaw(angleRad)
+
+	local elapsed = 0
+	local conn
+	conn = RunService.RenderStepped:Connect(function(dt)
+		elapsed = elapsed + dt
+		if elapsed >= TURN_DURATION then
+			if conn then
+				conn:Disconnect()
+				conn = nil
+			end
+			applyCamYaw(-angleRad)
+			if onDone then onDone() end
+		end
+	end)
+end
+
+local function doAirSpeedGlitch(char, hrp, hum)
+	if not sgEnabled or sgBusy then return end
+	if os.clock() - lastSgRun < AIR_COOLDOWN then return end
+	if not isToolEquipped(char, SG_TOOL_NAME) then return end
+	if not isInAir(hum) then return end
+
+	sgBusy = true
+	lastSgRun = os.clock()
+	local flat = getFlatMoveDir(hrp, hum)
+	if flat then
+		boostDir = flat
+		currentBoost = boostPower
+	end
+
+	startSharpTurn(math.pi, function()
+		sgBusy = false
+	end)
+end
+
+local function getRunTurnAngleRad()
+	if runTurnMode == 1 then
+		runAltSign = -runAltSign
+		return math.rad(90) * runAltSign
+	elseif runTurnMode == 2 then
+		return math.rad(-90)
+	elseif runTurnMode == 3 then
+		return math.rad(90)
+	else
+		return math.pi
+	end
+end
+
+local function doRunSharpTurn(char, hrp, hum)
+	if not runEnabled or runBusy then return end
+	if os.clock() - lastRunTurn < RUN_COOLDOWN then return end
+	if not ALLOW_ANY_RUN_TOOL and not isToolEquipped(char, RUN_TOOL_NAME) then return end
+	if isInAir(hum) then return end
+	if hum.MoveDirection.Magnitude <= 0.05 then return end
+
+	runBusy = true
+	lastRunTurn = os.clock()
+	local flat = getFlatMoveDir(hrp, hum)
+	if flat then
+		runBoostDir = flat
+		currentRunBoost = runBoostPower
+	end
+
+	local angleRad = getRunTurnAngleRad()
+	startSharpTurn(angleRad, function()
+		runBusy = false
+	end)
+end
+
+RunService.Heartbeat:Connect(function(dt)
+	local char = player.Character
+	if not char then
+		currentBoost = 0
+		currentRunBoost = 0
+		return
+	end
+
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hum or not hrp then
+		currentBoost = 0
+		currentRunBoost = 0
+		return
+	end
+
+	local air = isInAir(hum)
+
+	if sgEnabled and air and isToolEquipped(char, SG_TOOL_NAME) then
+		if not sgBusy and os.clock() - lastSgRun >= AIR_COOLDOWN then
+			doAirSpeedGlitch(char, hrp, hum)
+		end
+	end
+
+	if sgEnabled and air and currentBoost > 0.5 then
+		if hum.MoveDirection.Magnitude > 0.05 then
+			local flatMove = Vector3.new(hum.MoveDirection.X, 0, hum.MoveDirection.Z)
+			if flatMove.Magnitude > 0.001 then
+				boostDir = boostDir:Lerp(flatMove.Unit, math.min(1, dt * 8)).Unit
+			end
+		end
+
+		local curVel = hrp.AssemblyLinearVelocity
+		local targetVel = boostDir * currentBoost
+		local blend = math.min(1, dt * 14)
+		local outVel = Vector3.new(curVel.X, 0, curVel.Z):Lerp(targetVel, blend)
+
+		hrp.AssemblyLinearVelocity = Vector3.new(outVel.X, curVel.Y, outVel.Z)
+
+		local isFalling = curVel.Y < -1 or hum:GetState() == Enum.HumanoidStateType.Freefall
+		local rate = isFalling and FALL_DECAY_RATE or DECAY_RATE
+		currentBoost = currentBoost * math.exp(-rate * dt)
+	else
+		currentBoost = 0
+	end
+
+	if runEnabled and not air and (ALLOW_ANY_RUN_TOOL or isToolEquipped(char, RUN_TOOL_NAME)) then
+		if hum.MoveDirection.Magnitude > 0.05 then
+			if not runBusy and os.clock() - lastRunTurn >= RUN_COOLDOWN then
+				doRunSharpTurn(char, hrp, hum)
+			end
+		else
+			currentRunBoost = 0
+		end
+
+		if currentRunBoost > 0.5 and hum.MoveDirection.Magnitude > 0.05 then
+			local flatMove = Vector3.new(hum.MoveDirection.X, 0, hum.MoveDirection.Z)
+			if flatMove.Magnitude > 0.001 then
+				runBoostDir = runBoostDir:Lerp(flatMove.Unit, math.min(1, dt * 12)).Unit
+			end
+
+			local curVel = hrp.AssemblyLinearVelocity
+			local targetVel = runBoostDir * currentRunBoost
+			local blend = math.min(1, dt * 16)
+			local outVel = Vector3.new(curVel.X, 0, curVel.Z):Lerp(targetVel, blend)
+
+			hrp.AssemblyLinearVelocity = Vector3.new(outVel.X, curVel.Y, outVel.Z)
+			currentRunBoost = currentRunBoost * math.exp(-RUN_DECAY_RATE * dt)
+		else
+			currentRunBoost = 0
+		end
+	else
+		currentRunBoost = 0
+	end
+end)
